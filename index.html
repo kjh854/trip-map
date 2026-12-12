@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>여행 지도 메모</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Gaegu:wght@700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{color-scheme:light;--bg:#f3f5fa;--ink:#111a2e;--muted:#5a6480;--line:#d8deea;--band:#0f2a5c;--accent:#ffd84a;--paper:#1f1a05}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 "Noto Sans KR",system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+header{background:var(--band);color:#fff;padding:12px 14px}
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
+h1{margin:0;font-size:22px;font-weight:800;letter-spacing:-.01em;flex:1 1 auto}
+#status{font-size:12.5px;padding:4px 10px;border-radius:999px;background:#25417a;color:#dbe5fb;white-space:nowrap}
+#status.live{background:#1f7a4d;color:#fff}
+#status.local{background:#7a5a1f;color:#fff}
+.me{display:flex;align-items:center;gap:6px;font-size:13px;color:#c9d6f2}
+.me input{width:110px;height:34px;border:0;border-radius:8px;padding:0 10px;background:#1d3d7a;color:#fff;font-size:16px}
+.searchrow{position:relative;display:flex;gap:6px;margin-top:10px}
+#q{flex:1;height:46px;border:0;border-radius:10px;padding:0 14px;background:#fff;color:var(--ink);font-size:16px}
+.searchrow button{height:46px;border:0;border-radius:10px;padding:0 16px;background:var(--accent);color:var(--paper);font-weight:700}
+#results{position:absolute;left:0;right:0;top:52px;z-index:1200;background:#fff;color:var(--ink);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.25);overflow:hidden;display:none}
+#results button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:#fff;padding:10px 14px;font-size:14.5px}
+#results button:hover{background:#f1f5ff}
+#results small{display:block;color:var(--muted);font-size:12.5px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.chips button{border:1px solid #3b5a96;background:transparent;color:#dbe5fb;border-radius:999px;padding:5px 12px;font-size:13.5px;min-height:34px}
+.chips button[aria-pressed=true]{background:var(--accent);color:var(--paper);border-color:var(--accent)}
+
+main{display:grid;grid-template-columns:minmax(0,1fr)}
+#mapwrap{position:relative;height:62vh;min-height:360px}
+#map{position:absolute;inset:0;background:#e9e5dd}
+#memoBtn{position:absolute;z-index:1000;left:10px;top:10px;height:44px;border:0;border-radius:10px;padding:0 14px;background:rgba(15,42,92,.94);color:#fff;font-weight:700;box-shadow:0 2px 8px rgba(0,0,0,.3)}
+#memoBtn[aria-pressed=true]{background:var(--accent);color:var(--paper)}
+#hint{position:absolute;z-index:1000;left:50%;top:62px;transform:translateX(-50%);background:var(--accent);color:var(--paper);font-weight:700;font-size:14px;padding:7px 14px;border-radius:999px;display:none;white-space:nowrap;pointer-events:none}
+@media(min-width:900px){
+  main{grid-template-columns:minmax(0,1fr) 380px;height:calc(100vh - var(--hh,150px))}
+  #mapwrap{height:auto;min-height:0}
+  #panel{overflow:auto;border-left:1px solid var(--line)}
+}
+
+/* pins */
+.pmw{background:none;border:0}
+.pm{position:relative;width:0;height:0}
+.pm b{position:absolute;left:-13px;top:-13px;width:26px;height:26px;border-radius:50%;background:var(--c);border:2px solid #fff;color:#fff;font-size:12.5px;font-weight:800;line-height:22px;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,.35)}
+.pm span{position:absolute;left:17px;top:-12px;background:var(--p);color:var(--paper);font:700 13px/1.25 "Noto Sans KR",sans-serif;padding:3px 7px;border-radius:3px;white-space:nowrap;max-width:160px;overflow:hidden;text-overflow:ellipsis;box-shadow:0 1px 4px rgba(0,0,0,.25);transform:rotate(-2deg)}
+.pm.sel b{box-shadow:0 0 0 4px var(--accent),0 2px 8px rgba(0,0,0,.4)}
+#map.far .pm span{display:none}
+#map.far .pm.sel span{display:block}
+
+/* sheet */
+#sheet{position:fixed;z-index:2000;left:0;right:0;bottom:0;max-height:88vh;overflow:auto;background:var(--p,#ffe066);color:var(--paper);padding:16px 16px 18px;border-radius:14px 14px 0 0;box-shadow:0 -10px 30px rgba(0,0,0,.3);display:none}
+@media(min-width:900px){#sheet{left:16px;right:auto;bottom:16px;width:360px;border-radius:6px}}
+#sheet h2{margin:0 40px 2px 0;font:700 24px/1.15 Gaegu,"Noto Sans KR",sans-serif}
+#sheet .meta{font-size:12.5px;opacity:.75;margin-bottom:10px}
+#sheet label{display:block;font-size:13px;font-weight:700;margin:8px 0 4px}
+#sheet input,#sheet select,#sheet textarea{width:100%;border:1px solid rgba(0,0,0,.25);border-radius:8px;background:rgba(255,255,255,.75);color:var(--paper);padding:9px 10px;font-size:16px}
+#sheet textarea{min-height:110px;resize:vertical}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.acts button,.acts a{min-height:44px;padding:0 14px;border:1px solid rgba(0,0,0,.25);border-radius:9px;background:rgba(255,255,255,.6);color:var(--paper);font-weight:700;font-size:14.5px;text-decoration:none;display:inline-flex;align-items:center}
+.acts .save{background:var(--band);color:#fff;border-color:var(--band)}
+.acts .danger{background:#e11d48;color:#fff;border-color:#e11d48}
+#sx{position:absolute;right:8px;top:8px;width:44px;height:44px;border:0;background:transparent;font-size:24px;color:var(--paper)}
+
+/* panel */
+#panel{padding:16px 14px 40px}
+#panel h2{margin:0 0 2px;font-size:22px}
+.note{color:var(--muted);font-size:13px;margin:0 0 12px}
+.days{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.days button{border:1px solid var(--line);background:#fff;border-radius:999px;padding:5px 12px;font-size:13.5px;min-height:36px}
+.days button[aria-pressed=true]{background:var(--band);color:#fff;border-color:var(--band)}
+.dg{margin:0 0 18px}
+.dg h3{margin:0 0 8px;font-size:15px;color:var(--muted);border-bottom:2px solid var(--line);padding-bottom:4px}
+.card{position:relative;background:var(--p);color:var(--paper);border-radius:3px;padding:10px 12px 10px 12px;margin-bottom:10px;box-shadow:0 3px 10px rgba(0,0,0,.15);transform:rotate(var(--r));cursor:pointer}
+.card .t{display:flex;gap:8px;align-items:center;font:700 20px/1.15 Gaegu,"Noto Sans KR",sans-serif;padding-right:64px}
+.card .t i{flex:none;width:24px;height:24px;border-radius:50%;background:var(--c);color:#fff;font:800 12px/24px "Noto Sans KR",sans-serif;text-align:center;font-style:normal}
+.card .k{font-size:12px;opacity:.72;margin:3px 0 4px}
+.card p{margin:0;font-size:14px;white-space:pre-wrap}
+.ord{position:absolute;right:6px;top:6px;display:flex;gap:4px}
+.ord button{width:30px;height:30px;border:1px solid rgba(0,0,0,.2);border-radius:6px;background:rgba(255,255,255,.6);color:var(--paper);font-size:12px;padding:0}
+.empty{color:var(--muted);font-size:14px}
+</style>
+</head>
+<body>
+<header id="hdr">
+  <div class="top">
+    <h1>여행 지도 메모</h1>
+    <span id="status">연결 중…</span>
+    <label class="me">내 이름 <input id="name" maxlength="20" placeholder="이름"></label>
+  </div>
+  <form class="searchrow" id="sf" autocomplete="off">
+    <input id="q" placeholder="장소 검색 (예: 사그라다 파밀리아, Bar Cañete)" aria-label="장소 검색" enterkeyhint="search">
+    <button type="submit">검색</button>
+    <div id="results" role="listbox"></div>
+  </form>
+  <div class="chips" id="cities"></div>
+</header>
+<main>
+  <div id="mapwrap">
+    <div id="map" aria-label="지도"></div>
+    <button id="memoBtn" aria-pressed="false">지도에 메모 붙이기</button>
+    <div id="hint">메모를 붙일 곳을 지도에서 탭하세요</div>
+  </div>
+  <section id="panel">
+    <h2 id="ph">붙여 둔 메모</h2>
+    <p class="note">핀을 누르면 메모를 고칠 수 있어요. 일차를 고르면 그날 동선이 순서대로 이어져요.</p>
+    <div class="days" id="days"></div>
+    <div id="list"></div>
+  </section>
+</main>
+<div id="sheet" role="dialog" aria-modal="false" aria-labelledby="sh"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="config.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
