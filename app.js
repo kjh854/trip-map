@@ -9,8 +9,12 @@ const CATS = {
   교통: { c: "#475569", p: "#e4e8ef" },
   메모: { c: "#db2777", p: "#ffd5e6" }
 };
-const MAXDAY = 9;
-const dayName = d => (d > 0 ? `${d}일차` : "미정");
+const MAXDAY = Math.min(15, Math.max(1, +CFG.days || 9));
+const START = CFG.startDate ? new Date(CFG.startDate + "T00:00:00") : null;
+const WEEK = ["일", "월", "화", "수", "목", "금", "토"];
+const dayDate = d => { if (!START || !(d > 0)) return ""; const t = new Date(START); t.setDate(t.getDate() + d - 1); return `${t.getMonth() + 1}/${t.getDate()}(${WEEK[t.getDay()]})`; };
+const dayShort = d => (d > 0 ? `${d}일차` : "미정");
+const dayName = d => (d > 0 ? `${d}일차${dayDate(d) ? " " + dayDate(d) : ""}` : "미정");
 const cat = k => CATS[k] || CATS.메모;
 
 const $ = id => document.getElementById(id);
@@ -19,14 +23,14 @@ const nid = () => "p" + Date.now().toString(36) + Math.random().toString(36).sli
 
 let pins = {};
 let plans = {};
-const PLANS = ["A", "B", "C", "D"];
-let curPlan = "A";
+const PLANS = Array.isArray(CFG.plans) && CFG.plans.length ? CFG.plans : ["A", "B", "C", "D"];
+let curPlan = PLANS[0];
 try { const v = localStorage.getItem("tripmap:plan"); if (PLANS.includes(v)) curPlan = v; } catch (e) {}
 const planName = k => (plans[k] && plans[k].name) || `계획 ${k}`;
 let dayOn = null; // null = 모든 일차 보기, Set = 켜 둔 일차만 보기 (0은 미정)
 try { const v = JSON.parse(localStorage.getItem("tripmap:days") || "null"); if (Array.isArray(v) && v.length) dayOn = new Set(v); } catch (e) {}
 const saveDays = () => { try { localStorage.setItem("tripmap:days", JSON.stringify(dayOn ? [...dayOn] : null)); } catch (e) {} };
-const DAYC = ["#64748b", "#2563eb", "#dc2626", "#059669", "#7c3aed", "#d97706", "#0891b2", "#be185d", "#4d7c0f", "#475569"];
+const DAYC = ["#64748b", "#2563eb", "#dc2626", "#059669", "#7c3aed", "#d97706", "#0891b2", "#be185d", "#4d7c0f", "#b45309", "#0f766e", "#9333ea", "#c2410c", "#1d4ed8", "#15803d", "#a21caf"];
 const dayKey = p => (p.day > 0 ? p.day : 0);
 let sel = null;
 let draft = null;
@@ -140,14 +144,14 @@ function render() {
 
 function renderDays(list) {
   const maxUsed = Math.max(0, ...list.map(p => p.day || 0));
-  const n = Math.min(MAXDAY, Math.max(3, maxUsed + 1));
+  const n = CFG.days ? MAXDAY : Math.min(MAXDAY, Math.max(3, maxUsed + 1));
   const opts = [[0, "미정"], ...Array.from({ length: n }, (_, i) => [i + 1, `${i + 1}일차`])];
   $("days").innerHTML = `<button data-v="all" aria-pressed="${!dayOn}">전체</button>` + opts.map(([v, t]) =>
-    `<button data-v="${v}" aria-pressed="${!!dayOn && dayOn.has(v)}"><i style="background:${DAYC[v]}"></i>${t}</button>`).join("");
-  const sel = (id, v) => `<select id="${id}" aria-label="바꿀 일차">${Array.from({ length: n }, (_, i) => `<option value="${i + 1}"${i + 1 === v ? " selected" : ""}>${i + 1}일차</option>`).join("")}</select>`;
+    `<button data-v="${v}" aria-pressed="${!!dayOn && dayOn.has(v)}"><i style="background:${DAYC[v % DAYC.length]}"></i>${t}${dayDate(v) ? `<small>${dayDate(v)}</small>` : ""}</button>`).join("");
+  const sel = (id, v) => `<select id="${id}" aria-label="바꿀 일차">${Array.from({ length: n }, (_, i) => `<option value="${i + 1}"${i + 1 === v ? " selected" : ""}>${esc(dayName(i + 1))}</option>`).join("")}</select>`;
   const prevA = $("swA") ? +$("swA").value : 2, prevB = $("swB") ? +$("swB").value : 3;
   $("swap").innerHTML = `<span>일차 바꾸기</span>${sel("swA", Math.min(prevA, n))}<b>↔</b>${sel("swB", Math.min(prevB, n))}<button id="swBtn">바꾸기</button>
-    <small>일차 버튼을 눌러 보고 싶은 날만 켜고 끌 수 있어요. 일차 바꾸기는 '${esc(planName(curPlan))}'의 메모만 옮기고, 공통 메모는 그대로 둬요.</small>`;
+    <small>일차 버튼을 눌러 보고 싶은 날만 켜고 끌 수 있어요. 일차 바꾸기는 ${PLANS.length > 1 ? `'${esc(planName(curPlan))}'의 메모만 옮기고, 공통 메모는 그대로 둬요.` : "두 날의 일정을 통째로 맞바꾸고, 숙소·에어로버스처럼 고정된 메모는 그대로 둬요."}</small>`;
 }
 
 function card(p, i) {
@@ -155,7 +159,7 @@ function card(p, i) {
   const canOrder = p.day > 0;
   return `<div class="card" data-id="${esc(p.id)}" tabindex="0" style="--p:${c.p};--c:${c.c};--r:${(i % 2 ? 1 : -1) * .6}deg">
     <div class="t"><i>${numOf(p) || "•"}</i>${esc(p.title || "메모")}</div>
-    <div class="k">${esc([p.cat || "메모", !p.plan ? "공통" : "", p.by ? `by ${p.by}` : ""].filter(Boolean).join(" · "))}</div>
+    <div class="k">${esc([p.cat || "메모", !p.plan && PLANS.length > 1 ? "공통" : "", p.by ? `by ${p.by}` : ""].filter(Boolean).join(" · "))}</div>
     ${p.memo ? `<p>${esc(p.memo)}</p>` : ""}
     ${canOrder ? `<div class="ord"><button data-mv="-1" aria-label="앞으로">▲</button><button data-mv="1" aria-label="뒤로">▼</button></div>` : ""}
   </div>`;
@@ -199,7 +203,7 @@ function openSheet(id, fresh) {
       <div><label for="fC">분류</label><select id="fC">${catOpts}</select></div>
       <div><label for="fD">일차</label><select id="fD">${dayOpts}</select></div>
     </div>
-    <label for="fP">계획</label><select id="fP">${[["", "공통 (모든 계획에 표시)"], ...PLANS.map(k => [k, planName(k)])].map(([v, t]) => `<option value="${v}"${(fresh ? curPlan : (p.plan || "")) === v ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>
+    ${PLANS.length < 2 ? `<input type="hidden" id="fP" value="${esc(fresh ? curPlan : (p.plan || ""))}">` : `<label for="fP">계획</label><select id="fP">${[["", "공통 (모든 계획에 표시)"], ...PLANS.map(k => [k, planName(k)])].map(([v, t]) => `<option value="${v}"${(fresh ? curPlan : (p.plan || "")) === v ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>`}
     <label for="fM">메모</label><textarea id="fM" maxlength="1000" placeholder="가는 이유, 메뉴, 예약 여부, 영업시간 등">${esc(p.memo || "")}</textarea>
     <div class="acts">
       <button class="save" id="fS">저장</button>
@@ -313,6 +317,7 @@ $("list").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.c
 /* ---------- plans A~D ---------- */
 let editingPlan = false;
 function renderPlans() {
+  $("plans").hidden = PLANS.length < 2;
   $("plans").innerHTML = PLANS.map(k => {
     const n = all().filter(p => p.plan === k).length;
     return `<button data-p="${k}" aria-pressed="${k === curPlan}">${esc(planName(k))}${n ? ` · ${n}` : ""}</button>`;
@@ -320,7 +325,7 @@ function renderPlans() {
   const pl = plans[curPlan] || {};
   $("planInfo").innerHTML = editingPlan
     ? `<label for="pN">계획 이름</label><input id="pN" maxlength="40" value="${esc(planName(curPlan))}"><label for="pT">설명</label><textarea id="pT" maxlength="400">${esc(pl.note || "")}</textarea><div class="pacts"><button id="pS">저장</button><button id="pC">취소</button></div>`
-    : `<div class="pt"><b>${esc(planName(curPlan))}</b><button id="pE">이름·설명 바꾸기</button></div>${pl.note ? `<p>${esc(pl.note)}</p>` : `<p class="note">'공통' 메모는 모든 계획에 함께 보여요. 새로 붙이는 메모는 지금 고른 계획에 들어가요.</p>`}`;
+    : `<div class="pt"><b>${esc(planName(curPlan))}</b><button id="pE">이름·설명 바꾸기</button></div>${pl.note ? `<p>${esc(pl.note)}</p>` : (PLANS.length > 1 ? `<p class="note">'공통' 메모는 모든 계획에 함께 보여요. 새로 붙이는 메모는 지금 고른 계획에 들어가요.</p>` : "")}`;
 }
 $("plans").addEventListener("click", e => {
   const b = e.target.closest("[data-p]"); if (!b) return;
