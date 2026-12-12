@@ -64,7 +64,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr)}
 /* pins */
 .pmw{background:none;border:0}
 .pm{position:relative;width:0;height:0}
-.pm b{position:absolute;left:-13px;top:-13px;width:26px;height:26px;border-radius:50%;background:var(--c);border:2px solid #fff;color:#fff;font-size:12.5px;font-weight:800;line-height:22px;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,.35)}
+.pm b{position:absolute;left:-13px;top:-13px;width:26px;height:26px;border-radius:50%;background:var(--c);border:2px solid #fff;color:#fff;font-size:12.5px;font-weight:800;line-height:22px;text-align:center;box-shadow:0 0 0 3px var(--d,transparent),0 2px 6px rgba(0,0,0,.35)}
 .pm span{position:absolute;left:17px;top:-12px;background:var(--p);color:var(--paper);font:700 13px/1.25 "Noto Sans KR",sans-serif;padding:3px 7px;border-radius:3px;white-space:nowrap;max-width:160px;overflow:hidden;text-overflow:ellipsis;box-shadow:0 1px 4px rgba(0,0,0,.25);transform:rotate(-2deg)}
 .pm.sel b{box-shadow:0 0 0 4px var(--accent),0 2px 8px rgba(0,0,0,.4)}
 #map.far .pm span{display:none}
@@ -92,6 +92,14 @@ main{display:grid;grid-template-columns:minmax(0,1fr)}
 .days{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
 .days button{border:1px solid var(--line);background:#fff;border-radius:999px;padding:5px 12px;font-size:13.5px;min-height:36px}
 .days button[aria-pressed=true]{background:var(--band);color:#fff;border-color:var(--band)}
+.days button i,.dg h3 i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;vertical-align:0;box-shadow:0 0 0 2px #fff}
+.days button[data-v="0"] i{display:none}
+.swap{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 14px;font-size:14px;font-weight:700}
+.swap select{height:38px;border:1px solid var(--line);border-radius:8px;padding:0 6px;background:#fff;font-size:15px}
+.swap button{height:38px;border:0;border-radius:8px;padding:0 12px;background:var(--band);color:#fff;font-weight:700}
+.swap small{flex-basis:100%;color:var(--muted);font-weight:400;font-size:12.5px}
+.dg h3 span{display:block;font-size:12.5px;font-weight:700;color:var(--muted);margin-top:2px}
+.tools button.ghost{background:#fff;border:1px solid var(--line)}
 .dg{margin:0 0 18px}
 .dg h3{margin:0 0 8px;font-size:15px;color:var(--muted);border-bottom:2px solid var(--line);padding-bottom:4px}
 .card{position:relative;background:var(--p);color:var(--paper);border-radius:3px;padding:10px 12px 10px 12px;margin-bottom:10px;box-shadow:0 3px 10px rgba(0,0,0,.15);transform:rotate(var(--r));cursor:pointer}
@@ -148,16 +156,17 @@ main{display:grid;grid-template-columns:minmax(0,1fr)}
   <section id="panel">
     <div id="planInfo"></div>
     <h2 id="ph">붙여 둔 메모</h2>
-    <p class="note">핀을 누르면 메모를 고칠 수 있어요. 일차를 고르면 그날 동선이 순서대로 이어져요.</p>
+    <p class="note">핀을 누르면 메모를 고칠 수 있어요. 일차별로 색이 달라지고, 그날 동선이 순서대로 이어져요.</p>
     <div id="sugg"></div>
     <div class="days" id="days"></div>
+    <div class="swap" id="swap"></div>
     <div id="list"></div>
   </section>
 </main>
 <div id="sheet" role="dialog" aria-modal="false" aria-labelledby="sh"></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="config.js?v=10"></script>
-<script type="module" src="app.js?v=10"></script>
+<script src="config.js?v=11"></script>
+<script type="module" src="app.js?v=11"></script>
 </body>
 </html>

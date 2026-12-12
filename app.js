@@ -23,7 +23,11 @@ const PLANS = ["A", "B", "C", "D"];
 let curPlan = "A";
 try { const v = localStorage.getItem("tripmap:plan"); if (PLANS.includes(v)) curPlan = v; } catch (e) {}
 const planName = k => (plans[k] && plans[k].name) || `계획 ${k}`;
-let dayFilter = "all";
+let dayOn = null; // null = 모든 일차 보기, Set = 켜 둔 일차만 보기 (0은 미정)
+try { const v = JSON.parse(localStorage.getItem("tripmap:days") || "null"); if (Array.isArray(v) && v.length) dayOn = new Set(v); } catch (e) {}
+const saveDays = () => { try { localStorage.setItem("tripmap:days", JSON.stringify(dayOn ? [...dayOn] : null)); } catch (e) {} };
+const DAYC = ["#64748b", "#2563eb", "#dc2626", "#059669", "#7c3aed", "#d97706", "#0891b2", "#be185d", "#4d7c0f", "#475569"];
+const dayKey = p => (p.day > 0 ? p.day : 0);
 let sel = null;
 let draft = null;
 let memoMode = false;
@@ -100,7 +104,7 @@ const numOf = p => {
   if (!(p.day > 0)) return "";
   return scoped().filter(x => x.day === p.day).sort(byOrder).findIndex(x => x.id === p.id) + 1;
 };
-const visible = p => dayFilter === "all" || (dayFilter === 0 ? !(p.day > 0) : p.day === dayFilter);
+const visible = p => !dayOn || dayOn.has(dayKey(p));
 
 function render() {
   const list = scoped();
@@ -108,27 +112,27 @@ function render() {
   pinLayer.clearLayers();
   for (const p of list.filter(visible)) {
     const c = cat(p.cat);
-    const html = `<div class="pm${p.id === sel ? " sel" : ""}" style="--c:${c.c};--p:${c.p}"><b>${numOf(p)}</b><span>${esc(p.title || "메모")}</span></div>`;
+    const html = `<div class="pm${p.id === sel ? " sel" : ""}" style="--c:${c.c};--p:${c.p};--d:${p.day > 0 ? DAYC[p.day] : "transparent"}"><b>${numOf(p)}</b><span>${esc(p.title || "메모")}</span></div>`;
     const m = L.marker([p.lat, p.lng], { icon: L.divIcon({ className: "pmw", html, iconSize: [0, 0], iconAnchor: [0, 0] }), keyboard: true, title: p.title || "메모" });
     m.on("click", () => openSheet(p.id));
     m.addTo(pinLayer);
   }
   if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
-  if (typeof dayFilter === "number" && dayFilter > 0) {
-    const dp = list.filter(p => p.day === dayFilter).sort(byOrder);
-    if (dp.length > 1) {
-      const key = routeKey(dp);
-      if (routeInfo.key === key && routeInfo.coords) {
-        const parts = [L.polyline(routeInfo.coords, { color: "#0f2a5c", weight: 5, opacity: .8 })];
-        routeInfo.legs.forEach((l, i) => { if (l && l.transit) parts.push(L.polyline([[dp[i].lat, dp[i].lng], [dp[i + 1].lat, dp[i + 1].lng]], { color: "#7c3aed", weight: 3, opacity: .7, dashArray: "2 8" })); });
-        routeLine = L.featureGroup(parts).addTo(map);
-      }
-      else {
-        routeLine = L.polyline(dp.map(p => [p.lat, p.lng]), { color: "#0f2a5c", weight: 4, opacity: .6, dashArray: "8 8" }).addTo(map);
-        if (routeInfo.key !== key) loadRoute(dp, key);
-      }
+  const parts = [];
+  for (let d = 1; d <= MAXDAY; d++) {
+    if (dayOn && !dayOn.has(d)) continue;
+    const dp = list.filter(p => p.day === d).sort(byOrder);
+    if (dp.length < 2) continue;
+    const key = routeKey(dp), ri = routes[key], col = DAYC[d];
+    if (ri && ri.coords) {
+      parts.push(L.polyline(ri.coords, { color: col, weight: 5, opacity: .85 }));
+      ri.legs.forEach((l, i) => { if (l && l.transit) parts.push(L.polyline([[dp[i].lat, dp[i].lng], [dp[i + 1].lat, dp[i + 1].lng]], { color: col, weight: 3, opacity: .7, dashArray: "2 8" })); });
+    } else {
+      parts.push(L.polyline(dp.map(p => [p.lat, p.lng]), { color: col, weight: 4, opacity: .55, dashArray: "8 8" }));
+      if (!ri) loadRoute(dp, key);
     }
   }
+  if (parts.length) routeLine = L.featureGroup(parts).addTo(map);
   renderDays(list);
   renderList(list);
   if (sel && !pins[sel] && !draft) closeSheet();
@@ -137,8 +141,13 @@ function render() {
 function renderDays(list) {
   const maxUsed = Math.max(0, ...list.map(p => p.day || 0));
   const n = Math.min(MAXDAY, Math.max(3, maxUsed + 1));
-  const opts = [["all", "전체"], [0, "미정"], ...Array.from({ length: n }, (_, i) => [i + 1, `${i + 1}일차`])];
-  $("days").innerHTML = opts.map(([v, t]) => `<button data-v="${v}" aria-pressed="${dayFilter === v}">${t}</button>`).join("");
+  const opts = [[0, "미정"], ...Array.from({ length: n }, (_, i) => [i + 1, `${i + 1}일차`])];
+  $("days").innerHTML = `<button data-v="all" aria-pressed="${!dayOn}">전체</button>` + opts.map(([v, t]) =>
+    `<button data-v="${v}" aria-pressed="${!!dayOn && dayOn.has(v)}"><i style="background:${DAYC[v]}"></i>${t}</button>`).join("");
+  const sel = (id, v) => `<select id="${id}" aria-label="바꿀 일차">${Array.from({ length: n }, (_, i) => `<option value="${i + 1}"${i + 1 === v ? " selected" : ""}>${i + 1}일차</option>`).join("")}</select>`;
+  const prevA = $("swA") ? +$("swA").value : 2, prevB = $("swB") ? +$("swB").value : 3;
+  $("swap").innerHTML = `<span>일차 바꾸기</span>${sel("swA", Math.min(prevA, n))}<b>↔</b>${sel("swB", Math.min(prevB, n))}<button id="swBtn">바꾸기</button>
+    <small>일차 버튼을 눌러 보고 싶은 날만 켜고 끌 수 있어요. 일차 바꾸기는 '${esc(planName(curPlan))}'의 메모만 옮기고, 공통 메모는 그대로 둬요.</small>`;
 }
 
 function card(p, i) {
@@ -159,17 +168,13 @@ function renderList(list) {
   const groups = new Map();
   for (const p of vis) { const d = p.day > 0 ? p.day : 0; if (!groups.has(d)) groups.set(d, []); groups.get(d).push(p); }
   const keys = [...groups.keys()].sort((a, b) => (a || 99) - (b || 99));
-  const one = typeof dayFilter === "number" && dayFilter > 0;
-  let tools = "";
-  if (one) {
-    const n = (groups.get(dayFilter) || []).length;
-    const info = routeInfo.key === routeKey((groups.get(dayFilter) || []).slice().sort(byOrder)) && routeInfo.dist ? `총 도보 ${fmtKm(routeInfo.dist)} · 약 ${fmtMin(routeInfo.dur)}${routeInfo.hasTransit ? " (대중교통 구간 제외)" : ""}` : (n > 1 ? (routeInfo.failed ? "도보 경로를 불러오지 못했어요 (점선은 직선 연결)" : "도보 경로 계산 중…") : "");
-    tools = `<div class="tools">${n > 2 ? `<button id="optBtn">동선 최적화 (가장 짧게 걷기)</button>` : ""}${undoStack && undoStack.day === dayFilter ? `<button id="undoBtn">되돌리기</button>` : ""}<span>${info}</span></div>`;
-  }
-  $("list").innerHTML = tools + keys.map(d => {
+  $("list").innerHTML = keys.map(d => {
     const ps = groups.get(d).sort(byOrder);
-    const legs = one && d === dayFilter && routeInfo.key === routeKey(ps) ? routeInfo.legs : null;
-    return `<div class="dg"><h3>${dayName(d)} · ${ps.length}곳</h3>${ps.map((p, i) => card(p, i) + (legs && legs[i] ? (legs[i].transit ? `<div class="leg">↓ 대중교통 이동 (직선 ${fmtKm(legs[i].d)})</div>` : `<div class="leg">↓ 도보 약 ${fmtMin(legs[i].t)} · ${fmtKm(legs[i].d)}</div>`) : "")).join("")}</div>`;
+    const ri = d > 0 && ps.length > 1 ? routes[routeKey(ps)] : null;
+    const legs = ri && ri.legs && ri.legs.length ? ri.legs : null;
+    const info = !ri ? "" : ri.coords ? `총 도보 ${fmtKm(ri.dist)} · 약 ${fmtMin(ri.dur)}${ri.hasTransit ? " (대중교통 구간 제외)" : ""}` : ri.failed ? "도보 경로를 불러오지 못했어요" : "도보 경로 계산 중…";
+    const tools = d > 0 && (ps.length > 2 || undo[d]) ? `<div class="tools">${ps.length > 2 ? `<button data-opt="${d}">동선 최적화</button>` : ""}${undo[d] ? `<button data-undo="${d}" class="ghost">되돌리기</button>` : ""}</div>` : "";
+    return `<div class="dg"><h3><i style="background:${DAYC[d]}"></i>${dayName(d)} · ${ps.length}곳${info ? `<span>${info}</span>` : ""}</h3>${tools}${ps.map((p, i) => card(p, i) + (legs && legs[i] ? (legs[i].transit ? `<div class="leg">↓ 대중교통 이동 (직선 ${fmtKm(legs[i].d)})</div>` : `<div class="leg">↓ 도보 약 ${fmtMin(legs[i].t)} · ${fmtKm(legs[i].d)}</div>`) : "")).join("")}</div>`;
   }).join("");
 }
 
@@ -254,15 +259,36 @@ map.on("click", e => {
 
 $("days").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
-  const v = b.dataset.v; dayFilter = v === "all" ? "all" : +v;
+  const v = b.dataset.v;
+  if (v === "all") dayOn = null;
+  else {
+    const d = +v;
+    if (!dayOn) dayOn = new Set([d]);          // 전체 보기 상태에서 누르면 그 날만 보기
+    else if (dayOn.has(d)) dayOn.delete(d);    // 켜진 날을 누르면 끄기
+    else dayOn.add(d);                          // 꺼진 날을 누르면 같이 보기
+    if (!dayOn.size) dayOn = null;
+  }
+  saveDays();
   render();
   const pts = scoped().filter(visible).map(p => [p.lat, p.lng]);
   if (pts.length) map.fitBounds(pts, { padding: [50, 50], maxZoom: 16 });
 });
+$("swap").addEventListener("click", async e => {
+  if (!e.target.closest("#swBtn")) return;
+  const a = +$("swA").value, b = +$("swB").value;
+  if (a === b) { alertLine("서로 다른 일차를 골라 주세요."); return; }
+  const mine = all().filter(p => p.plan === curPlan && (p.day === a || p.day === b));
+  if (!mine.length) { alertLine(`${a}일차와 ${b}일차에 옮길 메모가 없어요.`); return; }
+  for (const p of mine) { const { id, ...rest } = p; await backend.put(id, { ...rest, day: p.day === a ? b : a, updated: Date.now() }); }
+  if (dayOn && dayOn.has(a) !== dayOn.has(b)) { if (dayOn.has(a)) { dayOn.delete(a); dayOn.add(b); } else { dayOn.delete(b); dayOn.add(a); } saveDays(); }
+  delete undo[a]; delete undo[b];
+  render();
+  alertLine(`${a}일차와 ${b}일차를 바꿨어요. 다시 누르면 원래대로 돌아가요.`);
+});
 
 $("list").addEventListener("click", async e => {
-  if (e.target.closest("#optBtn")) { optimizeDay(dayFilter); return; }
-  if (e.target.closest("#undoBtn")) { undoOrder(); return; }
+  const ob = e.target.closest("[data-opt]"); if (ob) { optimizeDay(+ob.dataset.opt); return; }
+  const ub = e.target.closest("[data-undo]"); if (ub) { undoOrder(+ub.dataset.undo); return; }
   const c = e.target.closest(".card"); if (!c) return;
   const mv = e.target.closest("[data-mv]");
   const p = { ...pins[c.dataset.id], id: c.dataset.id };
@@ -298,7 +324,7 @@ function renderPlans() {
 }
 $("plans").addEventListener("click", e => {
   const b = e.target.closest("[data-p]"); if (!b) return;
-  curPlan = b.dataset.p; editingPlan = false; routeInfo = { key: "" };
+  curPlan = b.dataset.p; editingPlan = false;
   try { localStorage.setItem("tripmap:plan", curPlan); } catch (err) {}
   closeSheet();
   const pts = scoped().map(p => [p.lat, p.lng]);
@@ -314,12 +340,12 @@ $("planInfo").addEventListener("click", async e => {
 });
 
 /* ---------- walking routes ---------- */
-let routeInfo = { key: "" };
+const routes = {}; // 도보 경로 캐시 (장소 좌표 순서별)
 const routeKey = ps => ps.map(p => (+p.lng).toFixed(5) + "," + (+p.lat).toFixed(5)).join(";");
 const fmtKm = m => (m >= 1000 ? (m / 1000).toFixed(1) + "km" : Math.round(m / 10) * 10 + "m");
 const fmtMin = s => { const m = Math.max(1, Math.round(s / 60)); return m >= 60 ? `${Math.floor(m / 60)}시간 ${m % 60}분` : `${m}분`; };
 async function loadRoute(ps, key) {
-  routeInfo = { key, legs: [] };
+  routes[key] = { legs: [] };
   // 5km 넘게 떨어진 구간(근교 기차 등)은 걷는 경로로 계산하지 않고 '대중교통 이동'으로 나눠요
   const FAR = 5000;
   const segs = [[ps[0]]];
@@ -342,13 +368,13 @@ async function loadRoute(ps, key) {
       }
       while (legs[li]) li++;
     }
-    if (routeInfo.key === key) routeInfo = { key, legs, dist, dur, coords, hasTransit: segs.length > 1 };
-  } catch (err) { if (routeInfo.key === key) routeInfo = { key, legs: [], failed: true }; }
+    routes[key] = { legs, dist, dur, coords, hasTransit: segs.length > 1 };
+  } catch (err) { routes[key] = { legs: [], failed: true }; }
   render();
 }
 
 /* ---------- route optimization ---------- */
-let undoStack = null;
+const undo = {}; // 일차별 동선 최적화 되돌리기
 async function optimizeDay(day) {
   const ps = scoped().filter(p => p.day === day).sort(byOrder);
   if (ps.length < 3) return;
@@ -367,15 +393,15 @@ async function optimizeDay(day) {
     }
   }
   if (path.every((p, i) => p.id === ps[i].id)) { alertLine("이미 가장 짧은 순서예요."); return; }
-  undoStack = { day, orders: ps.map(p => [p.id, p.order || 0]) };
+  undo[day] = ps.map(p => [p.id, p.order || 0]);
   const base = Date.now();
   for (let i = 0; i < path.length; i++) { const { id, ...rest2 } = path[i]; await backend.put(id, { ...rest2, order: base + i }); }
   render();
 }
-async function undoOrder() {
-  if (!undoStack) return;
-  const u = undoStack; undoStack = null;
-  for (const [id, order] of u.orders) if (pins[id]) await backend.put(id, { ...pins[id], order });
+async function undoOrder(day) {
+  const u = undo[day]; if (!u) return;
+  delete undo[day];
+  for (const [id, order] of u) if (pins[id]) await backend.put(id, { ...pins[id], order });
   render();
 }
 
@@ -446,7 +472,7 @@ $("sugg").addEventListener("click", e => {
   const a = e.target.closest("[data-add]"); if (a) { addSugg(a.dataset.add); return; }
   const c = e.target.closest(".sc"); if (c) { const x = sugg.list.find(v => v.id === c.dataset.s); if (x) map.flyTo([x.lat, x.lng], 17, { duration: .5 }); }
 });
-$("nearBtn").onclick = () => { const c = map.getCenter(); showSuggestions(c.lat, c.lng, "지도 가운데", typeof dayFilter === "number" ? dayFilter : 0); };
+$("nearBtn").onclick = () => { const c = map.getCenter(); showSuggestions(c.lat, c.lng, "지도 가운데", dayOn && dayOn.size === 1 ? [...dayOn][0] : 0); };
 
 /* ---------- search (Nominatim) ---------- */
 const results = $("results");
