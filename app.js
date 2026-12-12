@@ -18,6 +18,11 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": 
 const nid = () => "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 let pins = {};
+let plans = {};
+const PLANS = ["A", "B", "C", "D"];
+let curPlan = "A";
+try { const v = localStorage.getItem("tripmap:plan"); if (PLANS.includes(v)) curPlan = v; } catch (e) {}
+const planName = k => (plans[k] && plans[k].name) || `계획 ${k}`;
 let dayFilter = "all";
 let sel = null;
 let draft = null;
@@ -57,10 +62,12 @@ function localBackend() {
   const load = () => { try { return JSON.parse(localStorage.getItem(key) || "{}"); } catch (e) { return {}; } };
   const save = () => { try { localStorage.setItem(key, JSON.stringify(pins)); } catch (e) {} };
   pins = load();
+  try { plans = JSON.parse(localStorage.getItem(key + ":plans") || "{}"); } catch (e) { plans = {}; }
   status("이 기기에만 저장 중", "local");
   return {
     async put(id, d) { pins[id] = d; save(); render(); },
-    async del(id) { delete pins[id]; save(); render(); }
+    async del(id) { delete pins[id]; save(); render(); },
+    async putPlan(k, d) { plans[k] = d; try { localStorage.setItem(key + ":plans", JSON.stringify(plans)); } catch (e) {} render(); }
   };
 }
 
@@ -72,11 +79,13 @@ async function firebaseBackend(fb) {
   const db = getDatabase(app);
   const base = `trips/${TRIP}/pins`;
   onValue(ref(db, base), snap => { pins = snap.val() || {}; render(); }, err => { status("공유 저장소 오류", "local"); console.error(err); });
+  onValue(ref(db, `trips/${TRIP}/plans`), snap => { plans = snap.val() || {}; render(); }, () => {});
   onValue(ref(db, ".info/connected"), snap => { snap.val() ? status("실시간 공유 중", "live") : status("연결 끊김 · 다시 연결 중", ""); });
   const fail = e => { console.error(e); alertLine("저장하지 못했어요. 인터넷 연결이나 Firebase 규칙을 확인해 주세요."); };
   return {
     async put(id, d) { pins[id] = d; render(); try { await set(ref(db, `${base}/${id}`), d); } catch (e) { fail(e); } },
-    async del(id) { delete pins[id]; render(); try { await remove(ref(db, `${base}/${id}`)); } catch (e) { fail(e); } }
+    async del(id) { delete pins[id]; render(); try { await remove(ref(db, `${base}/${id}`)); } catch (e) { fail(e); } },
+    async putPlan(k, d) { plans[k] = d; render(); try { await set(ref(db, `trips/${TRIP}/plans/${k}`), d); } catch (e) { fail(e); } }
   };
 }
 
@@ -85,14 +94,17 @@ function alertLine(t) { const el = $("ph"); const old = el.textContent; el.textC
 /* ---------- render ---------- */
 const all = () => Object.entries(pins).map(([id, v]) => ({ ...v, id })).filter(p => isFinite(p.lat) && isFinite(p.lng));
 const byOrder = (a, b) => (a.order || 0) - (b.order || 0);
+const inPlan = p => !p.plan || p.plan === curPlan;
+const scoped = () => all().filter(inPlan);
 const numOf = p => {
   if (!(p.day > 0)) return "";
-  return all().filter(x => x.day === p.day).sort(byOrder).findIndex(x => x.id === p.id) + 1;
+  return scoped().filter(x => x.day === p.day).sort(byOrder).findIndex(x => x.id === p.id) + 1;
 };
 const visible = p => dayFilter === "all" || (dayFilter === 0 ? !(p.day > 0) : p.day === dayFilter);
 
 function render() {
-  const list = all();
+  const list = scoped();
+  renderPlans();
   pinLayer.clearLayers();
   for (const p of list.filter(visible)) {
     const c = cat(p.cat);
@@ -130,7 +142,7 @@ function card(p, i) {
   const canOrder = p.day > 0;
   return `<div class="card" data-id="${esc(p.id)}" tabindex="0" style="--p:${c.p};--c:${c.c};--r:${(i % 2 ? 1 : -1) * .6}deg">
     <div class="t"><i>${numOf(p) || "•"}</i>${esc(p.title || "메모")}</div>
-    <div class="k">${esc([p.cat || "메모", p.by ? `by ${p.by}` : ""].filter(Boolean).join(" · "))}</div>
+    <div class="k">${esc([p.cat || "메모", !p.plan ? "공통" : "", p.by ? `by ${p.by}` : ""].filter(Boolean).join(" · "))}</div>
     ${p.memo ? `<p>${esc(p.memo)}</p>` : ""}
     ${canOrder ? `<div class="ord"><button data-mv="-1" aria-label="앞으로">▲</button><button data-mv="1" aria-label="뒤로">▼</button></div>` : ""}
   </div>`;
@@ -178,6 +190,7 @@ function openSheet(id, fresh) {
       <div><label for="fC">분류</label><select id="fC">${catOpts}</select></div>
       <div><label for="fD">일차</label><select id="fD">${dayOpts}</select></div>
     </div>
+    <label for="fP">계획</label><select id="fP">${[["", "공통 (모든 계획에 표시)"], ...PLANS.map(k => [k, planName(k)])].map(([v, t]) => `<option value="${v}"${(fresh ? curPlan : (p.plan || "")) === v ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>
     <label for="fM">메모</label><textarea id="fM" maxlength="1000" placeholder="가는 이유, 메뉴, 예약 여부, 영업시간 등">${esc(p.memo || "")}</textarea>
     <div class="acts">
       <button class="save" id="fS">저장</button>
@@ -215,6 +228,7 @@ async function saveSheet() {
     cat: CATS[$("fC").value] ? $("fC").value : "메모",
     day,
     memo: $("fM").value.trim().slice(0, 1000),
+    plan: PLANS.includes($("fP").value) ? $("fP").value : "",
     order: draft || (base.day || 0) !== day ? Date.now() : (base.order || Date.now()),
     by: draft ? me() : (base.by || me()),
     updated: Date.now()
@@ -238,7 +252,7 @@ $("days").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   const v = b.dataset.v; dayFilter = v === "all" ? "all" : +v;
   render();
-  const pts = all().filter(visible).map(p => [p.lat, p.lng]);
+  const pts = scoped().filter(visible).map(p => [p.lat, p.lng]);
   if (pts.length) map.fitBounds(pts, { padding: [50, 50], maxZoom: 16 });
 });
 
@@ -250,7 +264,7 @@ $("list").addEventListener("click", async e => {
   const p = { ...pins[c.dataset.id], id: c.dataset.id };
   if (mv) {
     e.stopPropagation();
-    const same = all().filter(x => x.day === p.day).sort(byOrder);
+    const same = scoped().filter(x => x.day === p.day).sort(byOrder);
     const i = same.findIndex(x => x.id === p.id), j = i + +mv.dataset.mv;
     if (j < 0 || j >= same.length) return;
     const a = same[i], b = same[j];
@@ -265,6 +279,35 @@ $("list").addEventListener("click", async e => {
   if (window.innerWidth < 900) $("mapwrap").scrollIntoView({ behavior: "smooth" });
 });
 $("list").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.classList.contains("card")) e.target.click(); });
+
+/* ---------- plans A~D ---------- */
+let editingPlan = false;
+function renderPlans() {
+  $("plans").innerHTML = PLANS.map(k => {
+    const n = all().filter(p => p.plan === k).length;
+    return `<button data-p="${k}" aria-pressed="${k === curPlan}">${esc(planName(k))}${n ? ` · ${n}` : ""}</button>`;
+  }).join("");
+  const pl = plans[curPlan] || {};
+  $("planInfo").innerHTML = editingPlan
+    ? `<label for="pN">계획 이름</label><input id="pN" maxlength="40" value="${esc(planName(curPlan))}"><label for="pT">설명</label><textarea id="pT" maxlength="400">${esc(pl.note || "")}</textarea><div class="pacts"><button id="pS">저장</button><button id="pC">취소</button></div>`
+    : `<div class="pt"><b>${esc(planName(curPlan))}</b><button id="pE">이름·설명 바꾸기</button></div>${pl.note ? `<p>${esc(pl.note)}</p>` : `<p class="note">'공통' 메모는 모든 계획에 함께 보여요. 새로 붙이는 메모는 지금 고른 계획에 들어가요.</p>`}`;
+}
+$("plans").addEventListener("click", e => {
+  const b = e.target.closest("[data-p]"); if (!b) return;
+  curPlan = b.dataset.p; editingPlan = false; routeInfo = { key: "" };
+  try { localStorage.setItem("tripmap:plan", curPlan); } catch (err) {}
+  closeSheet();
+  const pts = scoped().map(p => [p.lat, p.lng]);
+  if (pts.length) map.fitBounds(pts, { padding: [40, 40], maxZoom: 15 });
+});
+$("planInfo").addEventListener("click", async e => {
+  if (e.target.closest("#pE")) { editingPlan = true; renderPlans(); return; }
+  if (e.target.closest("#pC")) { editingPlan = false; renderPlans(); return; }
+  if (e.target.closest("#pS")) {
+    const d = { name: $("pN").value.trim().slice(0, 40) || `계획 ${curPlan}`, note: $("pT").value.trim().slice(0, 400) };
+    editingPlan = false; await backend.putPlan(curPlan, d);
+  }
+});
 
 /* ---------- walking routes ---------- */
 let routeInfo = { key: "" };
@@ -284,7 +327,7 @@ async function loadRoute(ps, key) {
 /* ---------- route optimization ---------- */
 let undoStack = null;
 async function optimizeDay(day) {
-  const ps = all().filter(p => p.day === day).sort(byOrder);
+  const ps = scoped().filter(p => p.day === day).sort(byOrder);
   if (ps.length < 3) return;
   const D = (a, b) => L.latLng(a.lat, a.lng).distanceTo([b.lat, b.lng]);
   // 숙소가 있으면 거기서 출발, 없으면 지금 1번에서 출발
@@ -533,7 +576,7 @@ const cities = CFG.cities || [];
 $("cities").innerHTML = cities.map((c, i) => `<button data-c="${i}">${esc(c.name)}</button>`).join("") + `<button data-c="fit">내 메모 전체 보기</button>`;
 $("cities").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
-  if (b.dataset.c === "fit") { const pts = all().map(p => [p.lat, p.lng]); if (pts.length) map.fitBounds(pts, { padding: [50, 50], maxZoom: 16 }); return; }
+  if (b.dataset.c === "fit") { const pts = scoped().map(p => [p.lat, p.lng]); if (pts.length) map.fitBounds(pts, { padding: [50, 50], maxZoom: 16 }); return; }
   const c = cities[+b.dataset.c]; map.flyTo([c.lat, c.lng], c.zoom || 13, { duration: .8 });
 });
 

@@ -35,6 +35,18 @@ h1{margin:0;font-size:22px;font-weight:800;letter-spacing:-.01em;flex:1 1 auto}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .chips button{border:1px solid #3b5a96;background:transparent;color:#dbe5fb;border-radius:999px;padding:5px 12px;font-size:13.5px;min-height:34px}
 .chips button[aria-pressed=true]{background:var(--accent);color:var(--paper);border-color:var(--accent)}
+.plans{margin-top:8px;padding-top:8px;border-top:1px solid #25417a}
+.plans button{font-weight:700;color:#fff;border-color:#5b77b3}
+#planInfo{background:#fff;border:1px solid var(--line);border-left:5px solid var(--band);border-radius:8px;padding:10px 12px;margin:0 0 14px}
+#planInfo .pt{display:flex;align-items:center;gap:8px}
+#planInfo .pt b{flex:1;font-size:17px}
+#planInfo .pt button,#planInfo .pacts button{min-height:36px;border:1px solid var(--line);background:#fff;border-radius:8px;padding:0 10px;font-size:13px}
+#planInfo .pacts button#pS{background:var(--band);color:#fff;border-color:var(--band)}
+#planInfo p{margin:6px 0 0;font-size:14px;white-space:pre-wrap}
+#planInfo label{display:block;font-size:13px;font-weight:700;margin:6px 0 3px}
+#planInfo input,#planInfo textarea{width:100%;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:16px}
+#planInfo textarea{min-height:80px}
+#planInfo .pacts{display:flex;gap:6px;margin-top:8px}
 
 main{display:grid;grid-template-columns:minmax(0,1fr)}
 #mapwrap{position:relative;height:62vh;min-height:360px}
@@ -124,6 +136,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr)}
     <div id="results" role="listbox"></div>
   </form>
   <div class="chips" id="cities"></div>
+  <div class="chips plans" id="plans" aria-label="계획 선택"></div>
 </header>
 <main>
   <div id="mapwrap">
@@ -133,6 +146,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr)}
     <div id="hint">메모를 붙일 곳을 지도에서 탭하세요</div>
   </div>
   <section id="panel">
+    <div id="planInfo"></div>
     <h2 id="ph">붙여 둔 메모</h2>
     <p class="note">핀을 누르면 메모를 고칠 수 있어요. 일차를 고르면 그날 동선이 순서대로 이어져요.</p>
     <div id="sugg"></div>
@@ -143,7 +157,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr)}
 <div id="sheet" role="dialog" aria-modal="false" aria-labelledby="sh"></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="config.js?v=8"></script>
-<script type="module" src="app.js?v=8"></script>
+<script src="config.js?v=9"></script>
+<script type="module" src="app.js?v=9"></script>
 </body>
 </html>
