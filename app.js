@@ -246,19 +246,85 @@ $("list").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.c
 /* ---------- search (Nominatim) ---------- */
 const results = $("results");
 let found = [];
+
+// 한국어 일반 단어 → 영어 검색어 (Nominatim은 한국어 일반 단어를 잘 못 알아들어요)
+const WORDS = [
+  ["국제공항", "airport"], ["공항", "airport"],
+  ["지하철역", "metro station"], ["기차역", "railway station"], ["버스터미널", "bus station"], ["버스정류장", "bus stop"], ["정류장", "bus stop"], ["역", "station"],
+  ["항구", "port"], ["선착장", "ferry terminal"], ["해수욕장", "beach"], ["해변", "beach"], ["바닷가", "beach"],
+  ["대성당", "cathedral"], ["성당", "cathedral"], ["교회", "church"], ["수도원", "monastery"], ["궁전", "palace"], ["궁", "palace"], ["성", "castle"],
+  ["박물관", "museum"], ["미술관", "art museum"], ["갤러리", "gallery"], ["동물원", "zoo"], ["수족관", "aquarium"], ["전망대", "viewpoint"],
+  ["공원", "park"], ["광장", "square"], ["시장", "market"], ["경기장", "stadium"], ["극장", "theatre"], ["대학교", "university"], ["도서관", "library"],
+  ["호텔", "hotel"], ["호스텔", "hostel"], ["숙소", "hotel"], ["맛집", "restaurant"], ["식당", "restaurant"], ["레스토랑", "restaurant"], ["타파스", "tapas"],
+  ["카페", "cafe"], ["빵집", "bakery"], ["술집", "bar"], ["바", "bar"], ["마트", "supermarket"], ["슈퍼", "supermarket"], ["편의점", "convenience store"],
+  ["쇼핑몰", "shopping mall"], ["백화점", "department store"], ["약국", "pharmacy"], ["병원", "hospital"], ["화장실", "toilets"], ["환전소", "bureau de change"], ["환전", "bureau de change"],
+  ["사우나", "sauna"], ["스키장", "ski resort"], ["오로라", "aurora"], ["산타마을", "Santa Claus Village"], ["산타 마을", "Santa Claus Village"]
+];
+const CITY_KO = { 바르셀로나: "Barcelona", 마드리드: "Madrid", 파리: "Paris", 런던: "London", 로마: "Rome", 헬싱키: "Helsinki", 로바니에미: "Rovaniemi", 스톡홀름: "Stockholm", 탈린: "Tallinn", 리스본: "Lisbon", 세비야: "Seville", 그라나다: "Granada", 발렌시아: "Valencia", 몬세라트: "Montserrat" };
+
+function translate(q) {
+  let t = q;
+  for (const [ko, en] of Object.entries(CITY_KO)) t = t.split(ko).join(" " + en + " ");
+  for (const [ko, en] of WORDS) {
+    if (ko.length > 1) { t = t.split(ko).join(" " + en + " "); continue; }
+    // 한 글자 단어(역, 성, 궁, 바)는 이름 속 글자를 바꾸지 않도록 따로 떨어진 낱말일 때만 바꿔요 (역은 '산츠역'처럼 끝에 붙어도 돼요)
+    t = t.split(" ").map(w => w === ko ? en : (ko === "역" && w.length > 1 && w.endsWith("역") && hasHangul(w.slice(0, -1)) ? w.slice(0, -1) + " station" : w)).join(" ");
+  }
+  return t.replace(/\s+/g, " ").trim();
+}
+const hasHangul = s => /[\uac00-\ud7a3]/.test(s);
+
+let cityCache = { key: "", name: "" };
+async function cityHere() {
+  const c = map.getCenter();
+  const key = c.lat.toFixed(1) + "," + c.lng.toFixed(1);
+  if (cityCache.key === key) return cityCache.name;
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&accept-language=en&lat=${c.lat}&lon=${c.lng}`).then(r => r.json());
+    const a = r.address || {};
+    cityCache = { key, name: a.city || a.town || a.village || a.municipality || a.county || a.state || "" };
+  } catch (e) { cityCache = { key, name: "" }; }
+  return cityCache.name;
+}
+
+const pause = ms => new Promise(r => setTimeout(r, ms));
+async function nomi(q, opts = {}) {
+  const b = opts.box || map.getBounds();
+  const u = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=${opts.limit || 6}&accept-language=ko,en&q=${encodeURIComponent(q)}`
+    + `&viewbox=${b.getWest()},${b.getNorth()},${b.getEast()},${b.getSouth()}&bounded=${opts.bounded ? 1 : 0}`;
+  try { const r = await fetch(u, { headers: { Accept: "application/json" } }); return r.ok ? await r.json() : []; }
+  catch (e) { return []; }
+}
+
+async function smartSearch(q) {
+  const seen = new Set(), out = [];
+  const add = list => { for (const f of list) { const k = f.osm_type + f.osm_id; if (!seen.has(k)) { seen.add(k); out.push(f); } } };
+  // 1) 입력한 그대로 (이름이 있는 장소: 사그라다 파밀리아, 보케리아 등)
+  add(await nomi(q));
+  const en = hasHangul(q) ? translate(q) : q;
+  const changed = en.toLowerCase() !== q.toLowerCase();
+  if (out.length >= 3 && !changed) return out;
+  // 2) 영어로 바꾼 말을 지금 보는 지역 근처(넓게)에서
+  const wide = map.getBounds().pad(1.5);
+  await pause(1000);
+  add(await nomi(en, { box: wide, bounded: true, limit: 8 }));
+  // 3) 도시 이름을 붙여서 (공항처럼 지도 밖에 있는 곳)
+  if (out.length < 3) {
+    const city = /barcelona|madrid|paris|london|rome|helsinki|rovaniemi|stockholm|tallinn|lisbon|seville|granada|valencia/i.test(en) ? "" : await cityHere();
+    await pause(1000);
+    add(await nomi(city ? `${en} ${city}` : en));
+  }
+  return out.slice(0, 8);
+}
+
 $("sf").addEventListener("submit", async e => {
   e.preventDefault();
   const q = $("q").value.trim(); if (!q) return;
   results.style.display = "block"; results.innerHTML = `<button disabled>검색 중…</button>`;
-  const b = map.getBounds();
-  const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=ko,en&q=${encodeURIComponent(q)}&viewbox=${b.getWest()},${b.getNorth()},${b.getEast()},${b.getSouth()}`;
-  try {
-    const r = await fetch(url, { headers: { Accept: "application/json" } });
-    found = r.ok ? await r.json() : [];
-  } catch (err) { found = []; }
+  found = await smartSearch(q);
   results.innerHTML = found.length
     ? found.map((f, i) => `<button data-i="${i}">${esc(String(f.name || f.display_name).slice(0, 80))}<small>${esc(String(f.display_name).slice(0, 120))}</small></button>`).join("")
-    : `<button disabled>찾지 못했어요. 영어나 현지 이름으로도 검색해 보세요.</button>`;
+    : `<button disabled>찾지 못했어요. 현지 이름이나 영어로 검색해 보세요. (예: Camp Nou, El Prat)</button>`;
 });
 results.addEventListener("click", e => {
   const b = e.target.closest("button[data-i]"); if (!b) return;
