@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>여행 지도 메모</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Gaegu:wght@700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
 :root{color-scheme:light;--bg:#f3f5fa;--ink:#111a2e;--muted:#5a6480;--line:#d8deea;--band:#0f2a5c;--accent:#ffd84a;--paper:#1f1a05}
@@ -60,7 +60,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr)}
 /* sheet */
 #sheet{position:fixed;z-index:2000;left:0;right:0;bottom:0;max-height:88vh;overflow:auto;background:var(--p,#ffe066);color:var(--paper);padding:16px 16px 18px;border-radius:14px 14px 0 0;box-shadow:0 -10px 30px rgba(0,0,0,.3);display:none}
 @media(min-width:900px){#sheet{left:16px;right:auto;bottom:16px;width:360px;border-radius:6px}}
-#sheet h2{margin:0 40px 2px 0;font:700 24px/1.15 Gaegu,"Noto Sans KR",sans-serif}
+#sheet h2{margin:0 40px 2px 0;font:700 20px/1.3 "Noto Sans KR",sans-serif;letter-spacing:-.01em}
 #sheet .meta{font-size:12.5px;opacity:.75;margin-bottom:10px}
 #sheet label{display:block;font-size:13px;font-weight:700;margin:8px 0 4px}
 #sheet input,#sheet select,#sheet textarea{width:100%;border:1px solid rgba(0,0,0,.25);border-radius:8px;background:rgba(255,255,255,.75);color:var(--paper);padding:9px 10px;font-size:16px}
@@ -82,7 +82,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr)}
 .dg{margin:0 0 18px}
 .dg h3{margin:0 0 8px;font-size:15px;color:var(--muted);border-bottom:2px solid var(--line);padding-bottom:4px}
 .card{position:relative;background:var(--p);color:var(--paper);border-radius:3px;padding:10px 12px 10px 12px;margin-bottom:10px;box-shadow:0 3px 10px rgba(0,0,0,.15);transform:rotate(var(--r));cursor:pointer}
-.card .t{display:flex;gap:8px;align-items:center;font:700 20px/1.15 Gaegu,"Noto Sans KR",sans-serif;padding-right:64px}
+.card .t{display:flex;gap:8px;align-items:center;font:700 17px/1.3 "Noto Sans KR",sans-serif;letter-spacing:-.01em;padding-right:64px}
 .card .t i{flex:none;width:24px;height:24px;border-radius:50%;background:var(--c);color:#fff;font:800 12px/24px "Noto Sans KR",sans-serif;text-align:center;font-style:normal}
 .card .k{font-size:12px;opacity:.72;margin:3px 0 4px}
 .card p{margin:0;font-size:14px;white-space:pre-wrap}
@@ -121,7 +121,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr)}
 <div id="sheet" role="dialog" aria-modal="false" aria-labelledby="sh"></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="config.js?v=6"></script>
-<script type="module" src="app.js?v=6"></script>
+<script src="config.js?v=7"></script>
+<script type="module" src="app.js?v=7"></script>
 </body>
 </html>
