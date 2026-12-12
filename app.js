@@ -296,23 +296,64 @@ async function nomi(q, opts = {}) {
   catch (e) { return []; }
 }
 
+// 한국어 이름으로 등록된 명소 찾기: 위키데이터(이름·별칭)와 한국어 위키백과(본문 검색)
+const CITY_WORDS = Object.keys(CITY_KO);
+function keyTokens(q) {
+  const t = q.split(/\s+/).filter(w => w.length >= 2);
+  const k = t.filter(w => !CITY_WORDS.includes(w));
+  return (k.length ? k : t).map(w => w.replace(/\s/g, ""));
+}
+async function wikidataSearch(q) {
+  try {
+    const s = await fetch(`https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&origin=*&language=ko&uselang=ko&type=item&limit=8&search=${encodeURIComponent(q)}`).then(r => r.json());
+    const ids = (s.search || []).map(x => x.id);
+    if (!ids.length) return [];
+    const e = await fetch(`https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&origin=*&props=claims|labels|descriptions&languages=ko|en&ids=${ids.join("|")}`).then(r => r.json());
+    return ids.map(id => {
+      const en = e.entities[id]; const c = en && en.claims && en.claims.P625 && en.claims.P625[0].mainsnak.datavalue;
+      if (!c) return null;
+      const name = (en.labels.ko || en.labels.en || {}).value || id;
+      const desc = (en.descriptions.ko || en.descriptions.en || {}).value || "";
+      return { name, display_name: [desc, "위키데이터"].filter(Boolean).join(" · "), lat: c.value.latitude, lon: c.value.longitude, type: "", category: "tourism", osm_type: "wd", osm_id: id };
+    }).filter(Boolean);
+  } catch (err) { return []; }
+}
+async function wikipediaSearch(q) {
+  try {
+    const r = await fetch(`https://ko.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrlimit=8&prop=coordinates|description&coprimary=primary`).then(r => r.json());
+    const toks = keyTokens(q);
+    return Object.values((r.query || {}).pages || {}).sort((a, b) => a.index - b.index)
+      .filter(p => p.coordinates && toks.some(t => p.title.replace(/\s/g, "").includes(t)))
+      .map(p => ({ name: p.title, display_name: [p.description, "위키백과"].filter(Boolean).join(" · "), lat: p.coordinates[0].lat, lon: p.coordinates[0].lon, type: "", category: "tourism", osm_type: "wp", osm_id: p.pageid }));
+  } catch (err) { return []; }
+}
+
 async function smartSearch(q) {
   const seen = new Set(), out = [];
-  const add = list => { for (const f of list) { const k = f.osm_type + f.osm_id; if (!seen.has(k)) { seen.add(k); out.push(f); } } };
-  // 1) 입력한 그대로 (이름이 있는 장소: 사그라다 파밀리아, 보케리아 등)
-  add(await nomi(q));
-  const en = hasHangul(q) ? translate(q) : q;
+  const close = f => out.some(o => L.latLng(+o.lat, +o.lon).distanceTo([+f.lat, +f.lon]) < 150);
+  const add = (list, dedupeNear) => {
+    for (const f of list) {
+      const k = f.osm_type + f.osm_id;
+      if (seen.has(k) || (dedupeNear && close(f))) continue;
+      seen.add(k); out.push(f);
+    }
+  };
+  const ko = hasHangul(q);
+  // 1) 입력한 그대로 + (한글이면) 위키데이터·위키백과를 동시에
+  const [n1, wd, wp] = await Promise.all([nomi(q), ko ? wikidataSearch(q) : [], ko ? wikipediaSearch(q) : []]);
+  add(n1); add(wd, true); add(wp, true);
+  const en = ko ? translate(q) : q;
   const changed = en.toLowerCase() !== q.toLowerCase();
-  if (out.length >= 3 && !changed) return out;
-  // 2) 영어로 바꾼 말을 지금 보는 지역 근처(넓게)에서
-  const wide = map.getBounds().pad(1.5);
-  await pause(1000);
-  add(await nomi(en, { box: wide, bounded: true, limit: 8 }));
-  // 3) 도시 이름을 붙여서 (공항처럼 지도 밖에 있는 곳)
-  if (out.length < 3) {
-    const city = /barcelona|madrid|paris|london|rome|helsinki|rovaniemi|stockholm|tallinn|lisbon|seville|granada|valencia/i.test(en) ? "" : await cityHere();
+  if (out.length < 3 || changed) {
+    // 2) 영어로 바꾼 말을 지금 보는 지역 근처(넓게)에서
     await pause(1000);
-    add(await nomi(city ? `${en} ${city}` : en));
+    add(await nomi(en, { box: map.getBounds().pad(1.5), bounded: true, limit: 8 }), true);
+    // 3) 도시 이름을 붙여서 (공항처럼 지도 밖에 있는 곳)
+    if (out.length < 3) {
+      const city = /barcelona|madrid|paris|london|rome|helsinki|rovaniemi|stockholm|tallinn|lisbon|seville|granada|valencia/i.test(en) ? "" : await cityHere();
+      await pause(1000);
+      add(await nomi(city ? `${en} ${city}` : en), true);
+    }
   }
   // 지금 보고 있는 지도 중심에서 가까운 순으로 정렬하고, 근처 결과가 있으면 아주 먼 곳은 빼요
   const c = map.getCenter();
