@@ -249,6 +249,10 @@ let found = [];
 
 // 한국어 일반 단어 → 영어 검색어 (Nominatim은 한국어 일반 단어를 잘 못 알아들어요)
 const WORDS = [
+  // 한국어 표기가 여러 가지인 유명한 곳 (필요하면 여기에 더 추가)
+  ["람블라스", "La Rambla"], ["람블라", "La Rambla"], ["산츠역", "Barcelona Sants"], ["엘프라트", "El Prat airport"], ["엘 프라트", "El Prat airport"],
+  ["고딕 지구", "Barri Gòtic"], ["고딕지구", "Barri Gòtic"], ["벙커", "Bunkers del Carmel"], ["매직 분수", "Font Màgica de Montjuïc"], ["분수쇼", "Font Màgica de Montjuïc"],
+  ["캄프 누", "Camp Nou"], ["캄프누", "Camp Nou"], ["캄 노우", "Camp Nou"],
   ["국제공항", "airport"], ["공항", "airport"],
   ["지하철역", "metro station"], ["기차역", "railway station"], ["버스터미널", "bus station"], ["버스정류장", "bus stop"], ["정류장", "bus stop"], ["역", "station"],
   ["항구", "port"], ["선착장", "ferry terminal"], ["해수욕장", "beach"], ["해변", "beach"], ["바닷가", "beach"],
