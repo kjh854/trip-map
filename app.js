@@ -118,7 +118,11 @@ function render() {
     const dp = list.filter(p => p.day === dayFilter).sort(byOrder);
     if (dp.length > 1) {
       const key = routeKey(dp);
-      if (routeInfo.key === key && routeInfo.coords) routeLine = L.polyline(routeInfo.coords, { color: "#0f2a5c", weight: 5, opacity: .8 }).addTo(map);
+      if (routeInfo.key === key && routeInfo.coords) {
+        const parts = [L.polyline(routeInfo.coords, { color: "#0f2a5c", weight: 5, opacity: .8 })];
+        routeInfo.legs.forEach((l, i) => { if (l && l.transit) parts.push(L.polyline([[dp[i].lat, dp[i].lng], [dp[i + 1].lat, dp[i + 1].lng]], { color: "#7c3aed", weight: 3, opacity: .7, dashArray: "2 8" })); });
+        routeLine = L.featureGroup(parts).addTo(map);
+      }
       else {
         routeLine = L.polyline(dp.map(p => [p.lat, p.lng]), { color: "#0f2a5c", weight: 4, opacity: .6, dashArray: "8 8" }).addTo(map);
         if (routeInfo.key !== key) loadRoute(dp, key);
@@ -159,13 +163,13 @@ function renderList(list) {
   let tools = "";
   if (one) {
     const n = (groups.get(dayFilter) || []).length;
-    const info = routeInfo.key === routeKey((groups.get(dayFilter) || []).slice().sort(byOrder)) && routeInfo.dist ? `총 도보 ${fmtKm(routeInfo.dist)} · 약 ${fmtMin(routeInfo.dur)}` : (n > 1 ? (routeInfo.failed ? "도보 경로를 불러오지 못했어요 (점선은 직선 연결)" : "도보 경로 계산 중…") : "");
+    const info = routeInfo.key === routeKey((groups.get(dayFilter) || []).slice().sort(byOrder)) && routeInfo.dist ? `총 도보 ${fmtKm(routeInfo.dist)} · 약 ${fmtMin(routeInfo.dur)}${routeInfo.hasTransit ? " (대중교통 구간 제외)" : ""}` : (n > 1 ? (routeInfo.failed ? "도보 경로를 불러오지 못했어요 (점선은 직선 연결)" : "도보 경로 계산 중…") : "");
     tools = `<div class="tools">${n > 2 ? `<button id="optBtn">동선 최적화 (가장 짧게 걷기)</button>` : ""}${undoStack && undoStack.day === dayFilter ? `<button id="undoBtn">되돌리기</button>` : ""}<span>${info}</span></div>`;
   }
   $("list").innerHTML = tools + keys.map(d => {
     const ps = groups.get(d).sort(byOrder);
     const legs = one && d === dayFilter && routeInfo.key === routeKey(ps) ? routeInfo.legs : null;
-    return `<div class="dg"><h3>${dayName(d)} · ${ps.length}곳</h3>${ps.map((p, i) => card(p, i) + (legs && legs[i] ? `<div class="leg">↓ 도보 약 ${fmtMin(legs[i].t)} · ${fmtKm(legs[i].d)}</div>` : "")).join("")}</div>`;
+    return `<div class="dg"><h3>${dayName(d)} · ${ps.length}곳</h3>${ps.map((p, i) => card(p, i) + (legs && legs[i] ? (legs[i].transit ? `<div class="leg">↓ 대중교통 이동 (직선 ${fmtKm(legs[i].d)})</div>` : `<div class="leg">↓ 도보 약 ${fmtMin(legs[i].t)} · ${fmtKm(legs[i].d)}</div>`) : "")).join("")}</div>`;
   }).join("");
 }
 
@@ -316,10 +320,29 @@ const fmtKm = m => (m >= 1000 ? (m / 1000).toFixed(1) + "km" : Math.round(m / 10
 const fmtMin = s => { const m = Math.max(1, Math.round(s / 60)); return m >= 60 ? `${Math.floor(m / 60)}시간 ${m % 60}분` : `${m}분`; };
 async function loadRoute(ps, key) {
   routeInfo = { key, legs: [] };
+  // 5km 넘게 떨어진 구간(근교 기차 등)은 걷는 경로로 계산하지 않고 '대중교통 이동'으로 나눠요
+  const FAR = 5000;
+  const segs = [[ps[0]]];
+  const legs = [];
+  for (let i = 1; i < ps.length; i++) {
+    const d = L.latLng(ps[i - 1].lat, ps[i - 1].lng).distanceTo([ps[i].lat, ps[i].lng]);
+    if (d > FAR) { legs[i - 1] = { transit: true, d }; segs.push([ps[i]]); }
+    else segs[segs.length - 1].push(ps[i]);
+  }
   try {
-    const r = await fetch(`https://routing.openstreetmap.de/routed-foot/route/v1/foot/${key}?overview=full&geometries=geojson`).then(r => r.json());
-    const rt = r.routes && r.routes[0];
-    if (rt && routeInfo.key === key) routeInfo = { key, legs: rt.legs.map(l => ({ d: l.distance, t: l.duration })), dist: rt.distance, dur: rt.duration, coords: rt.geometry.coordinates.map(c => [c[1], c[0]]) };
+    const coords = []; let dist = 0, dur = 0, li = 0;
+    for (const seg of segs) {
+      if (seg.length > 1) {
+        const r = await fetch(`https://routing.openstreetmap.de/routed-foot/route/v1/foot/${routeKey(seg)}?overview=full&geometries=geojson`).then(r => r.json());
+        const rt = r.routes && r.routes[0];
+        if (!rt) throw new Error("no route");
+        rt.legs.forEach(l => { while (legs[li]) li++; legs[li++] = { d: l.distance, t: l.duration }; });
+        coords.push(rt.geometry.coordinates.map(c => [c[1], c[0]]));
+        dist += rt.distance; dur += rt.duration;
+      }
+      while (legs[li]) li++;
+    }
+    if (routeInfo.key === key) routeInfo = { key, legs, dist, dur, coords, hasTransit: segs.length > 1 };
   } catch (err) { if (routeInfo.key === key) routeInfo = { key, legs: [], failed: true }; }
   render();
 }
