@@ -103,8 +103,15 @@ function render() {
   }
   if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
   if (typeof dayFilter === "number" && dayFilter > 0) {
-    const pts = list.filter(p => p.day === dayFilter).sort(byOrder).map(p => [p.lat, p.lng]);
-    if (pts.length > 1) routeLine = L.polyline(pts, { color: "#0f2a5c", weight: 4, opacity: .75, dashArray: "8 8" }).addTo(map);
+    const dp = list.filter(p => p.day === dayFilter).sort(byOrder);
+    if (dp.length > 1) {
+      const key = routeKey(dp);
+      if (routeInfo.key === key && routeInfo.coords) routeLine = L.polyline(routeInfo.coords, { color: "#0f2a5c", weight: 5, opacity: .8 }).addTo(map);
+      else {
+        routeLine = L.polyline(dp.map(p => [p.lat, p.lng]), { color: "#0f2a5c", weight: 4, opacity: .6, dashArray: "8 8" }).addTo(map);
+        if (routeInfo.key !== key) loadRoute(dp, key);
+      }
+    }
   }
   renderDays(list);
   renderList(list);
@@ -136,7 +143,18 @@ function renderList(list) {
   const groups = new Map();
   for (const p of vis) { const d = p.day > 0 ? p.day : 0; if (!groups.has(d)) groups.set(d, []); groups.get(d).push(p); }
   const keys = [...groups.keys()].sort((a, b) => (a || 99) - (b || 99));
-  $("list").innerHTML = keys.map(d => `<div class="dg"><h3>${dayName(d)} · ${groups.get(d).length}곳</h3>${groups.get(d).sort(byOrder).map(card).join("")}</div>`).join("");
+  const one = typeof dayFilter === "number" && dayFilter > 0;
+  let tools = "";
+  if (one) {
+    const n = (groups.get(dayFilter) || []).length;
+    const info = routeInfo.key === routeKey((groups.get(dayFilter) || []).slice().sort(byOrder)) && routeInfo.dist ? `총 도보 ${fmtKm(routeInfo.dist)} · 약 ${fmtMin(routeInfo.dur)}` : (n > 1 ? (routeInfo.failed ? "도보 경로를 불러오지 못했어요 (점선은 직선 연결)" : "도보 경로 계산 중…") : "");
+    tools = `<div class="tools">${n > 2 ? `<button id="optBtn">동선 최적화 (가장 짧게 걷기)</button>` : ""}${undoStack && undoStack.day === dayFilter ? `<button id="undoBtn">되돌리기</button>` : ""}<span>${info}</span></div>`;
+  }
+  $("list").innerHTML = tools + keys.map(d => {
+    const ps = groups.get(d).sort(byOrder);
+    const legs = one && d === dayFilter && routeInfo.key === routeKey(ps) ? routeInfo.legs : null;
+    return `<div class="dg"><h3>${dayName(d)} · ${ps.length}곳</h3>${ps.map((p, i) => card(p, i) + (legs && legs[i] ? `<div class="leg">↓ 도보 약 ${fmtMin(legs[i].t)} · ${fmtKm(legs[i].d)}</div>` : "")).join("")}</div>`;
+  }).join("");
 }
 
 /* ---------- sheet ---------- */
@@ -163,7 +181,7 @@ function openSheet(id, fresh) {
     <label for="fM">메모</label><textarea id="fM" maxlength="1000" placeholder="가는 이유, 메뉴, 예약 여부, 영업시간 등">${esc(p.memo || "")}</textarea>
     <div class="acts">
       <button class="save" id="fS">저장</button>
-      ${fresh ? "" : `<button id="fX">삭제</button>`}
+      ${fresh ? "" : `<button id="fN">주변 가볼만한 곳</button><button id="fX">삭제</button>`}
       <a href="${p.title ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.title)}` : `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`}" target="_blank" rel="noopener">구글 지도에서 보기</a>
     </div>`;
   sh.style.display = "block";
@@ -174,6 +192,7 @@ function openSheet(id, fresh) {
     if (!confirmDel) { confirmDel = true; $("fX").textContent = "정말 삭제할까요?"; $("fX").className = "danger"; return; }
     const id0 = sel; closeSheet(); backend.del(id0);
   };
+  if (!fresh) $("fN").onclick = () => { closeSheet(); showSuggestions(p.lat, p.lng, p.title || "이 메모", p.day || 0); };
   if (fresh && !p.title) setTimeout(() => $("fT").focus(), 60);
   render();
 }
@@ -201,8 +220,10 @@ async function saveSheet() {
     updated: Date.now()
   };
   if (!draft && nameEl.value.trim()) d.editedBy = me();
+  if (draft && draft.suggId) { sugg.list = sugg.list.filter(x => x.id !== draft.suggId); }
   closeSheet();
   await backend.put(id, d);
+  renderSugg();
 }
 
 /* ---------- interactions ---------- */
@@ -222,6 +243,8 @@ $("days").addEventListener("click", e => {
 });
 
 $("list").addEventListener("click", async e => {
+  if (e.target.closest("#optBtn")) { optimizeDay(dayFilter); return; }
+  if (e.target.closest("#undoBtn")) { undoOrder(); return; }
   const c = e.target.closest(".card"); if (!c) return;
   const mv = e.target.closest("[data-mv]");
   const p = { ...pins[c.dataset.id], id: c.dataset.id };
@@ -242,6 +265,122 @@ $("list").addEventListener("click", async e => {
   if (window.innerWidth < 900) $("mapwrap").scrollIntoView({ behavior: "smooth" });
 });
 $("list").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.classList.contains("card")) e.target.click(); });
+
+/* ---------- walking routes ---------- */
+let routeInfo = { key: "" };
+const routeKey = ps => ps.map(p => (+p.lng).toFixed(5) + "," + (+p.lat).toFixed(5)).join(";");
+const fmtKm = m => (m >= 1000 ? (m / 1000).toFixed(1) + "km" : Math.round(m / 10) * 10 + "m");
+const fmtMin = s => { const m = Math.max(1, Math.round(s / 60)); return m >= 60 ? `${Math.floor(m / 60)}시간 ${m % 60}분` : `${m}분`; };
+async function loadRoute(ps, key) {
+  routeInfo = { key, legs: [] };
+  try {
+    const r = await fetch(`https://routing.openstreetmap.de/routed-foot/route/v1/foot/${key}?overview=full&geometries=geojson`).then(r => r.json());
+    const rt = r.routes && r.routes[0];
+    if (rt && routeInfo.key === key) routeInfo = { key, legs: rt.legs.map(l => ({ d: l.distance, t: l.duration })), dist: rt.distance, dur: rt.duration, coords: rt.geometry.coordinates.map(c => [c[1], c[0]]) };
+  } catch (err) { if (routeInfo.key === key) routeInfo = { key, legs: [], failed: true }; }
+  render();
+}
+
+/* ---------- route optimization ---------- */
+let undoStack = null;
+async function optimizeDay(day) {
+  const ps = all().filter(p => p.day === day).sort(byOrder);
+  if (ps.length < 3) return;
+  const D = (a, b) => L.latLng(a.lat, a.lng).distanceTo([b.lat, b.lng]);
+  // 숙소가 있으면 거기서 출발, 없으면 지금 1번에서 출발
+  const startIdx = Math.max(0, ps.findIndex(p => p.cat === "숙소"));
+  let rest = ps.filter((_, i) => i !== startIdx), path = [ps[startIdx]];
+  while (rest.length) { const last = path[path.length - 1]; rest.sort((a, b) => D(last, a) - D(last, b)); path.push(rest.shift()); }
+  const len = pp => pp.slice(1).reduce((s, p, i) => s + D(pp[i], p), 0);
+  let improved = true;
+  while (improved) {
+    improved = false;
+    for (let i = 1; i < path.length - 1; i++) for (let j = i + 1; j < path.length; j++) {
+      const np = [...path.slice(0, i), ...path.slice(i, j + 1).reverse(), ...path.slice(j + 1)];
+      if (len(np) < len(path) - 1) { path = np; improved = true; }
+    }
+  }
+  if (path.every((p, i) => p.id === ps[i].id)) { alertLine("이미 가장 짧은 순서예요."); return; }
+  undoStack = { day, orders: ps.map(p => [p.id, p.order || 0]) };
+  const base = Date.now();
+  for (let i = 0; i < path.length; i++) { const { id, ...rest2 } = path[i]; await backend.put(id, { ...rest2, order: base + i }); }
+  render();
+}
+async function undoOrder() {
+  if (!undoStack) return;
+  const u = undoStack; undoStack = null;
+  for (const [id, order] of u.orders) if (pins[id]) await backend.put(id, { ...pins[id], order });
+  render();
+}
+
+/* ---------- nearby suggestions (Wikidata) ---------- */
+let sugg = { list: [], label: "", day: 0, loading: false };
+const suggLayer = L.layerGroup().addTo(map);
+const BAD = "wd:Q928830 wd:Q55488 wd:Q123705 wd:Q79007 wd:Q937876 wd:Q7278 wd:Q43229 wd:Q5 wd:Q515 wd:Q1549591 wd:Q2074737 wd:Q22698 wd:Q174782 wd:Q3914 wd:Q1137809 wd:Q3918 wd:Q875538";
+async function fetchNearby(lat, lng, km) {
+  const q = `SELECT ?item ?itemLabel ?itemDescription ?coord ?sl WHERE {
+ SERVICE wikibase:around { ?item wdt:P625 ?coord. bd:serviceParam wikibase:center "Point(${lng} ${lat})"^^geo:wktLiteral. bd:serviceParam wikibase:radius "${km}". }
+ ?item wikibase:sitelinks ?sl. FILTER(?sl >= 6)
+ ?item wdt:P18 [].
+ FILTER NOT EXISTS { ?item wdt:P585 [] } FILTER NOT EXISTS { ?item wdt:P580 [] }
+ FILTER NOT EXISTS { ?item wdt:P1082 [] } FILTER NOT EXISTS { ?item wdt:P159 [] }
+ FILTER NOT EXISTS { ?item wdt:P31 ?bad. VALUES ?bad { ${BAD} } }
+ SERVICE wikibase:label { bd:serviceParam wikibase:language "ko,en". }
+} ORDER BY DESC(?sl) LIMIT 40`;
+  const r = await fetch("https://query.wikidata.org/sparql?format=json&query=" + encodeURIComponent(q), { headers: { Accept: "application/sparql-results+json" } }).then(r => r.json());
+  const seen = new Set(), out = [];
+  const mine = all();
+  for (const b of (r.results && r.results.bindings) || []) {
+    const id = b.item.value.split("/").pop();
+    const m = /Point\(([-\d.]+) ([-\d.]+)\)/.exec(b.coord.value);
+    const name = b.itemLabel ? b.itemLabel.value : "";
+    if (!m || seen.has(id) || /^Q\d+$/.test(name)) continue;
+    const pt = { id, name, desc: b.itemDescription ? b.itemDescription.value : "", lat: +m[2], lng: +m[1], sl: +b.sl.value };
+    if (mine.some(p => L.latLng(p.lat, p.lng).distanceTo([pt.lat, pt.lng]) < 80)) continue;
+    if (out.some(o => o.name === pt.name || L.latLng(o.lat, o.lng).distanceTo([pt.lat, pt.lng]) < 30)) continue;
+    seen.add(id); pt.m = L.latLng(lat, lng).distanceTo([pt.lat, pt.lng]); out.push(pt);
+  }
+  return out.slice(0, 12);
+}
+async function showSuggestions(lat, lng, label, day) {
+  sugg = { list: [], label, day, loading: true, lat, lng };
+  renderSugg();
+  if (window.innerWidth < 900) $("panel").scrollIntoView({ behavior: "smooth" });
+  try {
+    let list = await fetchNearby(lat, lng, 1.2);
+    if (list.length < 4) list = await fetchNearby(lat, lng, 2.5);
+    sugg.list = list;
+  } catch (err) { sugg.error = true; }
+  sugg.loading = false;
+  renderSugg();
+  if (sugg.list.length) map.fitBounds([[lat, lng], ...sugg.list.map(x => [x.lat, x.lng])], { padding: [40, 40], maxZoom: 16 });
+}
+function renderSugg() {
+  suggLayer.clearLayers();
+  const el = $("sugg");
+  if (!sugg.label) { el.innerHTML = ""; return; }
+  for (const x of sugg.list) {
+    const m = L.marker([x.lat, x.lng], { icon: L.divIcon({ className: "pmw", html: `<div class="sg"><b>☆</b><span>${esc(x.name)}</span></div>`, iconSize: [0, 0], iconAnchor: [0, 0] }), title: x.name });
+    m.on("click", () => addSugg(x.id));
+    m.addTo(suggLayer);
+  }
+  const body = sugg.loading ? `<p class="note">근처 명소를 찾는 중…</p>`
+    : sugg.error ? `<p class="note">추천을 불러오지 못했어요. 잠시 뒤 다시 눌러 주세요.</p>`
+    : !sugg.list.length ? `<p class="note">근처에서 추천할 만한 명소를 찾지 못했어요.</p>`
+    : sugg.list.map(x => `<div class="sc" data-s="${esc(x.id)}"><div><b>${esc(x.name)}</b><small>${esc(x.desc)}${x.desc ? " · " : ""}걸어서 약 ${Math.max(1, Math.round(x.m * 1.3 / 75))}분</small></div><button data-add="${esc(x.id)}">+ 추가</button></div>`).join("");
+  el.innerHTML = `<div class="sh"><h3>☆ ${esc(sugg.label)} 주변 가볼만한 곳</h3><button id="sClose" aria-label="추천 닫기">닫기</button></div><p class="note">위키백과에 많이 소개된 순서예요. '+ 추가'를 누르면 메모로 붙어요.</p>${body}`;
+}
+function addSugg(id) {
+  const x = sugg.list.find(v => v.id === id); if (!x) return;
+  map.flyTo([x.lat, x.lng], Math.max(map.getZoom(), 16), { duration: .5 });
+  openSheet(null, { lat: x.lat, lng: x.lng, title: x.name.slice(0, 60), memo: x.desc, cat: "명소", day: sugg.day, suggId: x.id });
+}
+$("sugg").addEventListener("click", e => {
+  if (e.target.closest("#sClose")) { sugg = { list: [], label: "" }; renderSugg(); return; }
+  const a = e.target.closest("[data-add]"); if (a) { addSugg(a.dataset.add); return; }
+  const c = e.target.closest(".sc"); if (c) { const x = sugg.list.find(v => v.id === c.dataset.s); if (x) map.flyTo([x.lat, x.lng], 17, { duration: .5 }); }
+});
+$("nearBtn").onclick = () => { const c = map.getCenter(); showSuggestions(c.lat, c.lng, "지도 가운데", typeof dayFilter === "number" ? dayFilter : 0); };
 
 /* ---------- search (Nominatim) ---------- */
 const results = $("results");
