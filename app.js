@@ -314,7 +314,12 @@ async function smartSearch(q) {
     await pause(1000);
     add(await nomi(city ? `${en} ${city}` : en));
   }
-  return out.slice(0, 8);
+  // 지금 보고 있는 지도 중심에서 가까운 순으로 정렬하고, 근처 결과가 있으면 아주 먼 곳은 빼요
+  const c = map.getCenter();
+  for (const f of out) f._km = c.distanceTo([+f.lat, +f.lon]) / 1000;
+  out.sort((x, y) => x._km - y._km);
+  const near = out.some(f => f._km < 150);
+  return (near ? out.filter(f => f._km < 400) : out).slice(0, 8);
 }
 
 $("sf").addEventListener("submit", async e => {
@@ -323,7 +328,7 @@ $("sf").addEventListener("submit", async e => {
   results.style.display = "block"; results.innerHTML = `<button disabled>검색 중…</button>`;
   found = await smartSearch(q);
   results.innerHTML = found.length
-    ? found.map((f, i) => `<button data-i="${i}">${esc(String(f.name || f.display_name).slice(0, 80))}<small>${esc(String(f.display_name).slice(0, 120))}</small></button>`).join("")
+    ? found.map((f, i) => `<button data-i="${i}">${esc(String(f.name || f.display_name).slice(0, 80))}<small>${esc(String(f.display_name).slice(0, 110))}${f._km >= 1 ? ` · 약 ${Math.round(f._km)}km` : ""}</small></button>`).join("")
     : `<button disabled>찾지 못했어요. 현지 이름이나 영어로 검색해 보세요. (예: Camp Nou, El Prat)</button>`;
 });
 results.addEventListener("click", e => {
